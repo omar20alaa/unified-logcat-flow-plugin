@@ -1,35 +1,46 @@
 
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask
+import org.jetbrains.intellij.platform.gradle.argumentProviders.ComposeHotReloadArgumentProvider
+
 plugins {
     id("org.jetbrains.kotlin.jvm")
-    id("org.jetbrains.intellij")
-}
-
-repositories {
-    mavenCentral()
+    id("org.jetbrains.intellij.platform")
+    id("org.jetbrains.changelog")
 }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-}
 
-intellij {
-    version.set("193.6911.18")
-    type.set("IC")
-}
-
-tasks {
-    patchPluginXml {
-        sinceBuild.set("193")
+    intellijPlatform {
+        androidStudio("2022.3.1.18")
+        testFramework(TestFrameworkType.Platform)
     }
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_1_8
-    targetCompatibility = JavaVersion.VERSION_1_8
+intellijPlatform {
+    buildSearchableOptions = false
+
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = "223"
+        }
+    }
 }
 
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    kotlinOptions {
-        jvmTarget = "1.8"
+tasks.named<RunIdeTask>("runIde") {
+    composeHotReload.set(false)
+
+    jvmArgumentProviders.removeAll {
+        it is ComposeHotReloadArgumentProvider
+    }
+}
+kotlin {
+    jvmToolchain(17)
+
+    compilerOptions {
+        jvmTarget.set(
+            org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        )
     }
 }

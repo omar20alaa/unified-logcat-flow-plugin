@@ -3,7 +3,7 @@
     <id>com.omar20alaa.unifiedlogcatflow</id>
     <name>Unified Logcat Flow</name>
     <vendor>Omar Alaa</vendor>
-
+    <icon>unified-logcat-flow-icon.svg</icon>
     <description><![CDATA[
         A unified multi-application Logcat viewer
         with HTTP request inspection and JSON formatting.
@@ -15,6 +15,7 @@
         <toolWindow
             id="Unified Logcat Flow"
             anchor="bottom"
-            factoryClass="org.jetbrains.plugins.template.toolWindow.MyToolWindowFactory"/>
+            factoryClass="org.jetbrains.plugins.template.toolWindow.MyToolWindowFactory"
+            canCloseContents="false"/>
     </extensions>
 </idea-plugin>

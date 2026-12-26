@@ -1,4 +1,3 @@
-
 package org.jetbrains.plugins.template.toolWindow
 
 object LogPresentation {
@@ -22,6 +21,12 @@ object LogPresentation {
         "extraneous bytes at the end of the central directory"
     )
 
+    private val gson = com.google.gson.GsonBuilder()
+        .setPrettyPrinting()
+        .serializeNulls()
+        .disableHtmlEscaping()
+        .create()
+
     fun isNoise(tag: String, message: String = ""): Boolean {
         val normalizedTag = tag.trim()
 
@@ -41,27 +46,25 @@ object LogPresentation {
         }
     }
 
-    fun prettyPrintJson(message: String): String {
-        val start = message.indexOfFirst {
-            it == '{' || it == '['
-        }
-
-        if (start == -1) return message
-
-        val candidate = message.substring(start).trim()
+    fun formatJson(text: String): String? {
+        val t = text.trim()
+        val looksLikeJson = (t.startsWith("{") && t.endsWith("}")) ||
+                (t.startsWith("[") && t.endsWith("]"))
+        if (!looksLikeJson) return null
 
         return try {
-            val json = com.google.gson.JsonParser().parse(candidate)
-
-            val prettyJson = com.google.gson.GsonBuilder()
-                .setPrettyPrinting()
-                .create()
-                .toJson(json)
-
-            message.substring(0, start) + prettyJson
+            gson.toJson(com.google.gson.JsonParser.parseString(t))
         } catch (_: Exception) {
-            message
+            null
         }
+    }
+
+    fun prettyPrintJson(message: String): String {
+        val start = message.indexOfFirst { it == '{' || it == '[' }
+        if (start == -1) return message
+
+        val json = formatJson(message.substring(start)) ?: return message
+        return message.substring(0, start) + json
     }
 
     fun prepareMessage(message: String): String {

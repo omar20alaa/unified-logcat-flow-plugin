@@ -266,10 +266,10 @@ class MyToolWindowFactory : ToolWindowFactory {
         styleInput(searchField)
 
         val levelFilters = linkedMapOf(
-            "V" to JCheckBox("V", true),
+            "V" to JCheckBox("V", false),
             "D" to JCheckBox("D", true),
-            "I" to JCheckBox("I", true),
-            "W" to JCheckBox("W", true),
+            "I" to JCheckBox("I", false),
+            "W" to JCheckBox("W", false),
             "E" to JCheckBox("E", true)
         )
 
@@ -281,7 +281,7 @@ class MyToolWindowFactory : ToolWindowFactory {
             styleCheckBox(checkBox, levelColors[level] ?: black)
         }
 
-        val hideNoiseCheckBox = JCheckBox("Hide System Noise", false)
+        val hideNoiseCheckBox = JCheckBox("Hide System Noise", true)
         styleCheckBox(hideNoiseCheckBox, secondary)
 
         val refreshDevicesButton = JButton("Refresh").apply {
@@ -329,6 +329,46 @@ class MyToolWindowFactory : ToolWindowFactory {
         fun escapeHtml(value: String): String =
             value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;").replace("'", "&#39;")
+
+        val jsonToken = Regex(
+            """("[^"\\]*+(?:\\.[^"\\]*+)*+")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"""
+        )
+
+        fun highlightJson(json: String): String {
+            val result = StringBuilder()
+            var last = 0
+
+            jsonToken.findAll(json).forEach { match ->
+                result.append(escapeHtml(json.substring(last, match.range.first)))
+
+                val string = match.groups[1]?.value
+                val colon = match.groups[2]?.value
+                val jsonKeyColor =
+                    JBColor(Color(0, 112, 204), Color(135, 206, 240))
+                val jsonStringColor =
+                    JBColor(Color(123, 31, 162), Color(190, 165, 232))
+                val jsonNumberColor = JBColor(Color(194, 24, 116), Color(240, 140, 195))
+                val jsonLiteralColor =
+                    JBColor(Color(213, 0, 0), Color(240, 125, 125))
+
+                val color = when {
+                    colon != null -> jsonKeyColor
+                    string != null -> jsonStringColor
+                    match.groups[3] != null -> jsonLiteralColor
+                    else -> jsonNumberColor
+                }
+
+                result.append("<span style=\"color:${htmlColor(color)};\">")
+                    .append(escapeHtml(string ?: match.value))
+                    .append("</span>")
+                    .append(colon.orEmpty())
+
+                last = match.range.last + 1
+            }
+
+            result.append(escapeHtml(json.substring(last)))
+            return result.toString()
+        }
 
         fun levelColor(level: String): Color = levelColors[level] ?: secondary
 
@@ -400,7 +440,7 @@ class MyToolWindowFactory : ToolWindowFactory {
                     current != null -> {
                         if (!readingBody && current!!.headline.isNotEmpty()) {
                             val separator = line.indexOf(':')
-                            if (separator > 0) {
+                            if (separator > 0 && !line.startsWith("{") && !line.startsWith("[")) {
                                 val name = line.substring(0, separator).trim()
                                 val value = line.substring(separator + 1).trim()
                                 current!!.headers.add(name to value)
@@ -433,7 +473,10 @@ class MyToolWindowFactory : ToolWindowFactory {
 
             sections.forEach { section ->
                 val isRequest = section.title == "REQUEST"
-                val sectionColor = htmlColor(if (isRequest) blue else green)
+                val sectionColor = htmlColor(
+                    if (isRequest) JBColor(Color(20, 80, 160), Color(100, 165, 235))
+                    else green
+                )
 
                 html.append(
                     """<div style="color:$sectionColor;font-size:13px;font-weight:bold;margin-top:7px;margin-bottom:4px;">${section.title}</div>"""
@@ -441,11 +484,11 @@ class MyToolWindowFactory : ToolWindowFactory {
 
                 if (section.headline.isNotEmpty()) {
                     html.append(
-                        """<div style="color:$sectionColor;font-size:11px;font-weight:bold;margin-bottom:5px;">${
+                        """<div style="color:$sectionColor;font-size:11px;margin-bottom:5px;"><b>${
                             escapeHtml(
                                 section.headline
                             )
-                        }</div>"""
+                        }</b></div>"""
                     )
                 }
 
@@ -494,7 +537,9 @@ class MyToolWindowFactory : ToolWindowFactory {
                         };padding:6px;font-family:Monospaced;font-size:11px;white-space:pre-wrap;margin:2px 0;">"""
                     )
 
-                    html.append(escapeHtml(section.body.toString().trim()))
+                    val rawBody = section.body.toString().trim()
+                    val json = LogPresentation.formatJson(rawBody.lines().joinToString(""))
+                    html.append(if (json != null) highlightJson(json) else escapeHtml(rawBody))
                     html.append("</pre>")
                 }
             }
@@ -939,7 +984,7 @@ class MyToolWindowFactory : ToolWindowFactory {
                 app = packageName,
                 level = match.groupValues[4],
                 tag = match.groupValues[5].trim(),
-                message = LogPresentation.prepareMessage(match.groupValues[6]),
+                message = match.groupValues[6],
                 pid = match.groupValues[2],
                 tid = match.groupValues[3]
             )
@@ -1177,7 +1222,7 @@ class MyToolWindowFactory : ToolWindowFactory {
 
         refreshDevices()
 
-        val content = ContentFactory.SERVICE.getInstance().createContent(root, "", false)
+        val content = ContentFactory.getInstance().createContent(root, "", false)
 
         toolWindow.contentManager.addContent(content)
     }
