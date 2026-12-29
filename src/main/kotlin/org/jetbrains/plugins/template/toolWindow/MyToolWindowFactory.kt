@@ -658,9 +658,20 @@ class MyToolWindowFactory : ToolWindowFactory {
                         val textWidth =
                             (availableWidth - insets.left - insets.right).coerceAtLeast(80)
 
-                        val calculatedHeight = calculateWrappedHeight(
-                            text, font, textWidth
-                        ) + insets.top + insets.bottom
+                        val textView = (ui as? javax.swing.plaf.TextUI)
+                            ?.getRootView(this)
+
+                        val calculatedHeight = if (textView != null) {
+                            textView.setSize(textWidth.toFloat(), 0f)
+
+                            kotlin.math.ceil(
+                                textView.getPreferredSpan(javax.swing.text.View.Y_AXIS).toDouble()
+                            ).toInt().coerceAtLeast(getFontMetrics(font).height) +
+                                    insets.top + insets.bottom + 4
+                        } else {
+                            getFontMetrics(font).height * (lineCount + 2) +
+                                    insets.top + insets.bottom
+                        }
 
                         return Dimension(availableWidth, calculatedHeight)
                     }
@@ -989,32 +1000,6 @@ class MyToolWindowFactory : ToolWindowFactory {
                 tid = match.groupValues[3]
             )
         }
-
-        fun refreshDevices() {
-            statusLabel.text = "Searching for devices..."
-
-            Thread {
-                try {
-                    val devices = AdbManager.getDevices(adbPath)
-
-                    SwingUtilities.invokeLater {
-                        deviceCombo.removeAllItems()
-                        devices.forEach { deviceCombo.addItem(it) }
-
-                        statusLabel.text = if (devices.isEmpty()) {
-                            "No devices found"
-                        } else {
-                            "${devices.size} device(s) found"
-                        }
-                    }
-                } catch (exception: Exception) {
-                    SwingUtilities.invokeLater {
-                        statusLabel.text = "Device error: ${exception.message}"
-                    }
-                }
-            }.start()
-        }
-
         fun refreshApps() {
             val selectedDevice = deviceCombo.selectedItem as? AdbDevice
 
@@ -1047,9 +1032,43 @@ class MyToolWindowFactory : ToolWindowFactory {
             }.start()
         }
 
+        fun refreshDevices() {
+            statusLabel.text = "Searching for devices..."
+
+            Thread {
+                try {
+                    val devices = AdbManager.getDevices(adbPath)
+
+                    SwingUtilities.invokeLater {
+                        deviceCombo.removeAllItems()
+                        devices.forEach { deviceCombo.addItem(it) }
+
+                        statusLabel.text = if (devices.isEmpty()) {
+                            "No devices found"
+                        } else {
+                            "${devices.size} device(s) found"
+                        }
+
+                        if (devices.isNotEmpty()) {
+                            deviceCombo.selectedIndex = 0
+                            refreshApps()
+                        }
+                    }
+                } catch (exception: Exception) {
+                    SwingUtilities.invokeLater {
+                        statusLabel.text = "Device error: ${exception.message}"
+                    }
+                }
+            }.start()
+        }
+
         refreshDevicesButton.addActionListener { refreshDevices() }
         loadAppsButton.addActionListener { refreshApps() }
-
+        deviceCombo.addActionListener {
+            if (deviceCombo.selectedItem != null) {
+                refreshApps()
+            }
+        }
         startButton.addActionListener {
             if (isCapturing) {
                 logcatManager.stop()
@@ -1174,7 +1193,6 @@ class MyToolWindowFactory : ToolWindowFactory {
             add(JLabel("Device:").apply { foreground = black })
             add(deviceCombo)
             add(refreshDevicesButton)
-            add(loadAppsButton)
         }
 
         val appPanel = JPanel(BorderLayout(0, 5)).apply {
