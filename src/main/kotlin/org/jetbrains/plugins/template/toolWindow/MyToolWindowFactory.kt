@@ -19,6 +19,7 @@ import javax.swing.BoxLayout
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
 import javax.swing.JButton
+import javax.swing.plaf.basic.BasicArrowButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JComponent
@@ -34,6 +35,7 @@ import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import javax.swing.text.JTextComponent
 
 class MyToolWindowFactory : ToolWindowFactory {
 
@@ -265,6 +267,169 @@ class MyToolWindowFactory : ToolWindowFactory {
         }
         styleInput(searchField)
 
+        /**
+         * Match while ignoring punctuation and whitespace, but retain original offsets
+         * so highlighting is applied to the exact text shown in the log.
+         */
+        fun findSearchRanges(text: String, query: String): List<IntRange> {
+            val normalizedQuery = query.filter { it.isLetterOrDigit() }.lowercase()
+            if (normalizedQuery.isEmpty() || text.isEmpty()) return emptyList()
+
+            val normalizedText = StringBuilder()
+            val originalIndexes = ArrayList<Int>()
+
+            text.forEachIndexed { index, character ->
+                if (character.isLetterOrDigit()) {
+                    normalizedText.append(character.lowercaseChar())
+                    originalIndexes.add(index)
+                }
+            }
+
+            val haystack = normalizedText.toString()
+            val ranges = mutableListOf<IntRange>()
+            var fromIndex = 0
+
+            while (fromIndex <= haystack.length - normalizedQuery.length) {
+                val matchStart = haystack.indexOf(normalizedQuery, fromIndex)
+                if (matchStart < 0) break
+
+                val matchEnd = matchStart + normalizedQuery.length - 1
+                ranges.add(originalIndexes[matchStart]..originalIndexes[matchEnd])
+                fromIndex = matchStart + normalizedQuery.length
+            }
+
+            return ranges
+        }
+
+        class SearchMatch(
+            val owner: LogEntry,
+            val component: JTextComponent,
+            val start: Int,
+            val end: Int
+        ) {
+            var highlight: Any? = null
+        }
+
+        val searchMatches = mutableListOf<SearchMatch>()
+        var currentMatch: SearchMatch? = null
+        var jumpToFirstMatch = false
+
+        // Yellow for all matches, orange for the current one.
+        val normalPainter = javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(
+            JBColor(Color(255, 225, 120), Color(105, 82, 35))
+        )
+        val currentPainter = javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(
+            JBColor(Color(255, 140, 0), Color(200, 95, 0))
+        )
+
+        val searchResultLabel = JLabel("0 results").apply {
+            foreground = secondary
+            font = Font("Dialog", Font.PLAIN, 11)
+        }
+
+        fun updateSearchResultLabel() {
+            val index = searchMatches.indexOfFirst { it === currentMatch }
+            searchResultLabel.text = if (index >= 0) {
+                "${index + 1} of ${searchMatches.size}"
+            } else {
+                "${searchMatches.size} results"
+            }
+        }
+
+        fun paintMatch(match: SearchMatch, isCurrent: Boolean) {
+            val highlighter = match.component.highlighter
+            match.highlight?.let { highlighter.removeHighlight(it) }
+            match.highlight = highlighter.addHighlight(
+                match.start, match.end, if (isCurrent) currentPainter else normalPainter
+            )
+        }
+
+        fun registerMatches(component: JTextComponent, entry: LogEntry) {
+            val document = component.document
+            val text = document.getText(0, document.length)
+
+            findSearchRanges(text, searchField.text).forEach { range ->
+                val match = SearchMatch(entry, component, range.first, range.last + 1)
+                searchMatches.add(match)
+                paintMatch(match, false)
+            }
+        }
+
+        fun clearSearchMatches(owner: LogEntry? = null) {
+            if (owner == null || currentMatch?.owner === owner) currentMatch = null
+
+            if (owner == null) {
+                searchMatches.clear()
+            } else {
+                searchMatches.removeAll { it.owner === owner }
+            }
+            updateSearchResultLabel()
+        }
+
+        fun navigateSearch(direction: Int) {
+            if (searchMatches.isEmpty()) return
+
+            val oldIndex = searchMatches.indexOfFirst { it === currentMatch }
+            val newIndex = when {
+                oldIndex >= 0 ->
+                    (oldIndex + direction + searchMatches.size) % searchMatches.size
+
+                direction > 0 -> 0
+                else -> searchMatches.lastIndex
+            }
+
+            currentMatch?.let { paintMatch(it, false) }
+
+            val match = searchMatches[newIndex]
+            currentMatch = match
+            paintMatch(match, true)
+
+            match.component.modelToView2D(match.start)?.bounds?.let {
+                match.component.scrollRectToVisible(it)
+            }
+            updateSearchResultLabel()
+        }
+
+        val previousSearchButton = BasicArrowButton(
+            javax.swing.SwingConstants.NORTH,
+            white,
+            borderColor,
+            blue,
+            blue
+        ).apply {
+            preferredSize = Dimension(34, 30)
+            minimumSize = Dimension(34, 30)
+            toolTipText = "Previous match (Shift+Enter)"
+            isFocusable = false
+            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+        }
+
+        val nextSearchButton = BasicArrowButton(
+            javax.swing.SwingConstants.SOUTH,
+            white,
+            borderColor,
+            blue,
+            blue
+        ).apply {
+            preferredSize = Dimension(34, 30)
+            minimumSize = Dimension(34, 30)
+            toolTipText = "Next match (Enter)"
+            isFocusable = false
+            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+        }
+
+        previousSearchButton.addActionListener { navigateSearch(-1) }
+        nextSearchButton.addActionListener { navigateSearch(1) }
+
+        searchField.addKeyListener(object : java.awt.event.KeyAdapter() {
+            override fun keyPressed(e: java.awt.event.KeyEvent) {
+                if (e.keyCode == java.awt.event.KeyEvent.VK_ENTER) {
+                    navigateSearch(if (e.isShiftDown) -1 else 1)
+                    e.consume()
+                }
+            }
+        })
+
         val levelFilters = linkedMapOf(
             "V" to JCheckBox("V", false),
             "D" to JCheckBox("D", true),
@@ -479,22 +644,21 @@ class MyToolWindowFactory : ToolWindowFactory {
                 )
 
                 html.append(
-                    """<div style="color:$sectionColor;font-size:13px;font-weight:bold;margin-top:7px;margin-bottom:4px;">${section.title}</div>"""
+                    """<div style="color:$sectionColor;font-size:13px;font-weight:bold;margin-top:7px;margin-bottom:4px;">${escapeHtml(section.title)}</div>"""
                 )
 
                 if (section.headline.isNotEmpty()) {
                     html.append(
                         """<div style="color:$sectionColor;font-size:11px;margin-bottom:5px;"><b>${
-                            escapeHtml(
-                                section.headline
-                            )
+                            escapeHtml(section.headline)
                         }</b></div>"""
                     )
                 }
 
-                if (isRequest && section.headers.isNotEmpty()) {
+                if (section.headers.isNotEmpty()) {
+                    val headersTitle = if (isRequest) "REQUEST HEADERS" else "RESPONSE HEADERS"
                     html.append(
-                        """<div style="color:${htmlColor(secondary)};font-size:11px;font-weight:bold;margin-top:5px;margin-bottom:3px;">REQUEST HEADERS</div>"""
+                        """<div style="color:${htmlColor(secondary)};font-size:11px;font-weight:bold;margin-top:5px;margin-bottom:3px;">$headersTitle</div>"""
                     )
 
                     html.append(
@@ -539,7 +703,9 @@ class MyToolWindowFactory : ToolWindowFactory {
 
                     val rawBody = section.body.toString().trim()
                     val json = LogPresentation.formatJson(rawBody.lines().joinToString(""))
-                    html.append(if (json != null) highlightJson(json) else escapeHtml(rawBody))
+                    html.append(
+                        if (json != null) highlightJson(json) else escapeHtml(rawBody)
+                    )
                     html.append("</pre>")
                 }
             }
@@ -570,6 +736,7 @@ class MyToolWindowFactory : ToolWindowFactory {
                 selectedTextColor = black
             }
 
+            registerMatches(editor, entry)
             httpEditors[entry] = editor
             return editor
         }
@@ -649,6 +816,7 @@ class MyToolWindowFactory : ToolWindowFactory {
                         cursor = java.awt.Cursor.getPredefinedCursor(
                             java.awt.Cursor.TEXT_CURSOR
                         )
+                        registerMatches(this, entry)
                     }
 
                     override fun getPreferredSize(): Dimension {
@@ -808,10 +976,10 @@ class MyToolWindowFactory : ToolWindowFactory {
                 )
             ) return false
 
-            val query = searchField.text.trim()
-            if (query.isNotEmpty()) {
+            val query = searchField.text
+            if (query.isNotBlank()) {
                 val searchable = "${entry.app} ${entry.tag} ${entry.message}"
-                if (!searchable.contains(query, ignoreCase = true)) return false
+                if (findSearchRanges(searchable, query).isEmpty()) return false
             }
 
             return true
@@ -851,6 +1019,7 @@ class MyToolWindowFactory : ToolWindowFactory {
 
         fun refreshTimeline() {
             rebuildTimer.stop()
+            clearSearchMatches()
 
             if (!isRebuildingTimeline) {
                 val scrollBar = timelineScroll.verticalScrollBar
@@ -915,6 +1084,14 @@ class MyToolWindowFactory : ToolWindowFactory {
                             )
                         )
                     }
+
+                    updateSearchResultLabel()
+
+                    if (jumpToFirstMatch) {
+                        jumpToFirstMatch = false
+                        // Run after the new rows have been laid out.
+                        SwingUtilities.invokeLater { navigateSearch(1) }
+                    }
                 }
             }
         }
@@ -953,12 +1130,17 @@ class MyToolWindowFactory : ToolWindowFactory {
 
             changedHttpEntries.forEach { entry ->
                 httpEditors[entry]?.let { editor ->
+                    clearSearchMatches(entry)
+                    editor.highlighter.removeAllHighlights()
                     editor.text = renderHttpHtml(entry.message)
                     editor.caretPosition = 0
+                    registerMatches(editor, entry)
                 }
             }
 
             if (processed > 0) {
+                updateSearchResultLabel()
+
                 var trimmed = false
 
                 if (entries.size > 5000) {
@@ -1000,6 +1182,7 @@ class MyToolWindowFactory : ToolWindowFactory {
                 tid = match.groupValues[3]
             )
         }
+
         fun refreshApps() {
             val selectedDevice = deviceCombo.selectedItem as? AdbDevice
 
@@ -1142,7 +1325,10 @@ class MyToolWindowFactory : ToolWindowFactory {
             statusLabel.text = "Logs cleared"
         }
 
-        val searchDebounceTimer = Timer(250) {
+        // Re-filter shortly after every edit; no Enter key is required.
+        // A small debounce keeps typing responsive while avoiding a full rebuild per keystroke.
+        val searchDebounceTimer = Timer(80) {
+            jumpToFirstMatch = true
             refreshTimeline()
         }
 
@@ -1204,19 +1390,29 @@ class MyToolWindowFactory : ToolWindowFactory {
             add(appScroll, BorderLayout.CENTER)
         }
 
-        val filterPanel = JPanel(FlowLayout(FlowLayout.LEFT, 7, 5)).apply {
+        val filterPanel = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
             background = white
+        }
 
+        val searchControlsPanel = JPanel(FlowLayout(FlowLayout.LEFT, 7, 3)).apply {
+            background = white
             add(JLabel("Search:").apply { foreground = black })
             add(searchField)
+            add(previousSearchButton)
+            add(nextSearchButton)
+            add(searchResultLabel)
+        }
+
+        val levelControlsPanel = JPanel(FlowLayout(FlowLayout.LEFT, 7, 3)).apply {
+            background = white
             add(JLabel("Levels:").apply { foreground = black })
-
-            levelFilters.values.forEach {
-                add(it)
-            }
-
+            levelFilters.values.forEach { add(it) }
             add(hideNoiseCheckBox)
         }
+
+        filterPanel.add(searchControlsPanel)
+        filterPanel.add(levelControlsPanel)
 
         val actionPanel = JPanel(FlowLayout(FlowLayout.LEFT, 8, 5)).apply {
             background = white
