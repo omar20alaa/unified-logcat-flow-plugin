@@ -316,10 +316,10 @@ class MyToolWindowFactory : ToolWindowFactory {
 
         // Yellow for all matches, orange for the current one.
         val normalPainter = javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(
-            JBColor(Color(255, 225, 120), Color(105, 82, 35))
+            JBColor(Color(255, 225, 120), Color(45, 85, 65))
         )
         val currentPainter = javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(
-            JBColor(Color(255, 140, 0), Color(200, 95, 0))
+            JBColor(Color(255, 140, 0), Color(165, 75, 0))
         )
 
         val searchResultLabel = JLabel("0 results").apply {
